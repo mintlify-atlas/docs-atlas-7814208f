@@ -1,0 +1,298 @@
+---
+title: "Chat completions"
+description: "POST /v1/chat/completions — OpenAI-compatible chat completions with entropy-based routing"
+---
+
+Send a chat completion request to the Draft Thinker gateway. The gateway evaluates each response from the drafter model using token-level entropy and either accepts the draft or escalates to the heavyweight model — all transparently to the caller.
+
+## Endpoint
+
+```
+POST /v1/chat/completions
+```
+
+## Authentication
+
+The gateway has no client-side authentication. It reads `OPENAI_API_KEY` from its environment at startup and uses it directly for all upstream model and embedding API calls. No `Authorization` header is required from callers.
+
+## Request body
+
+<ParamField body="model" type="string" required>
+  Model name. The gateway ignores this field for routing purposes — routing is decided by entropy analysis of the drafter's output, not the model name. Set to `"auto"` or any value accepted by your upstream provider.
+</ParamField>
+
+<ParamField body="messages" type="object[]" required>
+  Array of message objects that make up the conversation.
+
+  <Expandable title="Message object properties">
+    <ParamField body="messages[].role" type="string" required>
+      Role of the message author. Accepted values: `"system"`, `"user"`, `"assistant"`.
+    </ParamField>
+
+    <ParamField body="messages[].content" type="string" required>
+      Text content of the message.
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+<ParamField body="stream" type="boolean" default="false">
+  When `true`, the response is streamed as Server-Sent Events (SSE). Each event carries a `StreamChunk` JSON object. The stream ends with `data: [DONE]`.
+</ParamField>
+
+<ParamField body="temperature" type="number">
+  Sampling temperature, typically between 0 and 2. Passed through to the upstream model.
+</ParamField>
+
+<ParamField body="max_tokens" type="integer">
+  Maximum number of tokens to generate. Passed through to the upstream model.
+</ParamField>
+
+<ParamField body="top_p" type="number">
+  Nucleus sampling probability mass. Passed through to the upstream model.
+</ParamField>
+
+<ParamField body="stop" type="string[]">
+  Up to 4 sequences where the model will stop generating further tokens.
+</ParamField>
+
+<ParamField body="user" type="string">
+  A stable identifier representing the end user. Passed through to the upstream model.
+</ParamField>
+
+## Response headers
+
+Every response includes these headers set by the gateway middleware and handler.
+
+| Header | Values | Description |
+|---|---|---|
+| `X-Routing-Decision` | `accept` \| `escalate` \| `cache_hit` | How the request was fulfilled. `accept` — drafter output used directly. `escalate` — drafter entropy was too high; heavyweight model was called. `cache_hit` — served from semantic cache. |
+| `X-Request-Duration-Ms` | integer string | Total duration of the request in milliseconds, from receipt to final byte written. |
+| `X-Request-ID` | hex string | Unique request identifier. Echoed from the incoming `X-Request-ID` header if provided, otherwise generated as a random 16-character hex string. |
+
+## Responses
+
+### Non-streaming response
+
+When `stream` is `false` (the default), the gateway returns a single JSON object.
+
+<ResponseField name="id" type="string" required>
+  Unique identifier for this completion, e.g. `"chatcmpl-abc123"`.
+</ResponseField>
+
+<ResponseField name="object" type="string" required>
+  Always `"chat.completion"`.
+</ResponseField>
+
+<ResponseField name="created" type="integer" required>
+  Unix timestamp (seconds) when the completion was created.
+</ResponseField>
+
+<ResponseField name="model" type="string" required>
+  Name of the model that produced the response.
+</ResponseField>
+
+<ResponseField name="choices" type="object[]" required>
+  Array of completion choices. Typically contains one element.
+
+  <Expandable title="Choice object properties">
+    <ResponseField name="choices[].index" type="integer">
+      Zero-based index of this choice.
+    </ResponseField>
+
+    <ResponseField name="choices[].message" type="object">
+      The generated message.
+
+      <Expandable title="Message properties">
+        <ResponseField name="choices[].message.role" type="string">
+          Always `"assistant"`.
+        </ResponseField>
+        <ResponseField name="choices[].message.content" type="string">
+          The generated text content.
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+
+    <ResponseField name="choices[].finish_reason" type="string">
+      Reason the model stopped generating. Typical values: `"stop"`, `"length"`.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="usage" type="object">
+  Token usage statistics. Present when available from the upstream model.
+
+  <Expandable title="Usage properties">
+    <ResponseField name="usage.prompt_tokens" type="integer">
+      Number of tokens in the prompt.
+    </ResponseField>
+    <ResponseField name="usage.completion_tokens" type="integer">
+      Number of tokens in the generated completion.
+    </ResponseField>
+    <ResponseField name="usage.total_tokens" type="integer">
+      Total tokens consumed (`prompt_tokens` + `completion_tokens`).
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+### Streaming response (SSE)
+
+When `stream` is `true`, the response uses `Content-Type: text/event-stream`. Each event has the form:
+
+```
+data: <JSON>
+
+data: [DONE]
+```
+
+Each `<JSON>` payload is a `StreamChunk` object:
+
+<ResponseField name="id" type="string" required>
+  Completion identifier, consistent across all chunks in a stream.
+</ResponseField>
+
+<ResponseField name="object" type="string" required>
+  Always `"chat.completion.chunk"`.
+</ResponseField>
+
+<ResponseField name="created" type="integer" required>
+  Unix timestamp of when the stream started.
+</ResponseField>
+
+<ResponseField name="model" type="string" required>
+  Name of the model that produced this chunk.
+</ResponseField>
+
+<ResponseField name="choices" type="object[]" required>
+  Array of delta choices.
+
+  <Expandable title="Streaming choice properties">
+    <ResponseField name="choices[].index" type="integer">
+      Zero-based index of this choice.
+    </ResponseField>
+    <ResponseField name="choices[].delta" type="object">
+      Incremental content for this chunk.
+
+      <Expandable title="Delta properties">
+        <ResponseField name="choices[].delta.role" type="string">
+          Present on the first chunk only. Always `"assistant"`.
+        </ResponseField>
+        <ResponseField name="choices[].delta.content" type="string">
+          The incremental text content for this chunk.
+        </ResponseField>
+      </Expandable>
+    </ResponseField>
+    <ResponseField name="choices[].finish_reason" type="string">
+      Present on the final chunk when generation is complete. `null` on intermediate chunks.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+## Error responses
+
+All errors follow the OpenAI error format:
+
+```json
+{
+  "error": {
+    "message": "<human-readable message>",
+    "type": "<error_type>"
+  }
+}
+```
+
+| Status | `type` | Cause |
+|---|---|---|
+| `400 Bad Request` | `invalid_request_error` | Malformed JSON body, or `messages` array is missing or empty. |
+| `500 Internal Server Error` | `server_error` | Internal routing error or unexpected failure. |
+| `502 Bad Gateway` | `upstream_error` | The upstream model returned a non-success response. |
+| `504 Gateway Timeout` | `timeout_error` | The upstream model did not respond within the configured timeout. |
+
+## Examples
+
+<CodeGroup>
+
+```bash Basic request
+curl http://localhost:8080/v1/chat/completions \
+  --request POST \
+  --header "Content-Type: application/json" \
+  --data '{
+    "model": "auto",
+    "messages": [
+      { "role": "user", "content": "What is the capital of France?" }
+    ]
+  }'
+```
+
+```bash Streaming request
+curl http://localhost:8080/v1/chat/completions \
+  --request POST \
+  --header "Content-Type: application/json" \
+  --header "Accept: text/event-stream" \
+  --data '{
+    "model": "auto",
+    "messages": [
+      { "role": "system", "content": "You are a helpful assistant." },
+      { "role": "user", "content": "Explain entropy in one sentence." }
+    ],
+    "stream": true
+  }'
+```
+
+```bash Read routing decision header
+curl http://localhost:8080/v1/chat/completions \
+  --request POST \
+  --include \
+  --header "Content-Type: application/json" \
+  --data '{
+    "model": "auto",
+    "messages": [
+      { "role": "user", "content": "Solve: integrate x^2 from 0 to 1." }
+    ]
+  }' | grep -E "^X-Routing-Decision:|^X-Request-Duration-Ms:"
+```
+
+</CodeGroup>
+
+### Non-streaming response example
+
+```json
+{
+  "id": "chatcmpl-abc123",
+  "object": "chat.completion",
+  "created": 1711670400,
+  "model": "gpt-4.1-nano",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "The capital of France is Paris."
+      },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 15,
+    "completion_tokens": 9,
+    "total_tokens": 24
+  }
+}
+```
+
+### Streaming response example
+
+```text
+data: {"id":"chatcmpl-abc123","object":"chat.completion.chunk","created":1711670400,"model":"gpt-4.1-nano","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-abc123","object":"chat.completion.chunk","created":1711670400,"model":"gpt-4.1-nano","choices":[{"index":0,"delta":{"content":"The"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-abc123","object":"chat.completion.chunk","created":1711670400,"model":"gpt-4.1-nano","choices":[{"index":0,"delta":{"content":" capital of France is Paris."},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-abc123","object":"chat.completion.chunk","created":1711670400,"model":"gpt-4.1-nano","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+```
+
+<Note>
+  The gateway always requests logprobs from the drafter model internally to compute token entropy. This does not affect the response you receive — logprob fields are not forwarded to clients.
+</Note>

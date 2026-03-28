@@ -1,80 +1,159 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Quick Start"
+description: "Get Draft Thinker running in under five minutes"
 ---
 
-## Get started in three steps
+This guide walks you through building the gateway, starting the supporting infrastructure, and sending your first request.
 
-Get your documentation site running locally and make your first customization.
+## Prerequisites
 
-### Step 1: Set up your local environment
+- Go 1.22 or later
+- Docker and Docker Compose
+- An OpenAI API key with access to `gpt-4.1-nano` and `gpt-4.1`
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+## Get up and running
 
-### Step 2: Deploy your changes
+<Steps>
+  <Step title="Clone and build">
+    Clone the repository and compile the gateway binary.
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    ```bash
+    git clone https://github.com/trnahnh/draft-thinker.git
+    cd draft-thinker
+    go build -o draft-thinker ./cmd/gateway
+    ```
+  </Step>
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+  <Step title="Start infrastructure">
+    Docker Compose starts Redis, Qdrant, Prometheus, and Grafana in the background.
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    ```bash
+    docker compose up -d
+    ```
 
-### Step 3: Go live
+    | Service | Port | Purpose |
+    |---------|------|---------|
+    | Redis | 6379 | Cache metadata and TTLs |
+    | Qdrant | 6333 (HTTP), 6334 (gRPC) | Vector similarity store |
+    | Prometheus | 9090 | Metrics scraper |
+    | Grafana | 3000 | Dashboards |
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    <Tip>
+      Qdrant persists data to a named Docker volume (`qdrant_data`). Cache entries survive container restarts.
+    </Tip>
+  </Step>
+
+  <Step title="Set your API key">
+    The gateway requires your OpenAI API key at startup. Export it in the same shell where you'll run the binary.
+
+    ```bash
+    export OPENAI_API_KEY=sk-...
+    ```
+
+    <Warning>
+      The gateway refuses to start without `OPENAI_API_KEY`. Redis and Qdrant URLs default to `localhost:6379` and `http://localhost:6333` when running outside Docker Compose.
+    </Warning>
+  </Step>
+
+  <Step title="Run the gateway">
+    Start the gateway using the default configuration file. It listens on port 8080.
+
+    ```bash
+    ./draft-thinker --config config.yaml
+    ```
+
+    You should see:
+
+    ```text
+    2024/01/01 00:00:00 semantic cache enabled (threshold=0.95, ttl=3600s)
+    2024/01/01 00:00:00 starting gateway on :8080
+    ```
+  </Step>
+
+  <Step title="Send a request">
+    The gateway implements the same interface as OpenAI's chat completions endpoint. Point any OpenAI-compatible client at `http://localhost:8080`.
+
+    ```bash
+    curl http://localhost:8080/v1/chat/completions \
+      -H "Content-Type: application/json" \
+      -d '{
+        "model": "auto",
+        "messages": [{"role": "user", "content": "What is 2+2?"}]
+      }'
+    ```
+
+    The `model` field is ignored — routing is determined entirely by the entropy analysis.
+  </Step>
+
+  <Step title="Inspect routing decisions">
+    Every response includes headers showing how the request was routed and how long it took.
+
+    ```bash
+    curl -si http://localhost:8080/v1/chat/completions \
+      -H "Content-Type: application/json" \
+      -d '{
+        "model": "auto",
+        "messages": [{"role": "user", "content": "What is 2+2?"}]
+      }' | grep -E "X-Routing|X-Request"
+    ```
+
+    Example output:
+
+    ```text
+    X-Routing-Decision: accept
+    X-Request-Duration-Ms: 312
+    X-Request-ID: a3f2b8c1d4e5f607
+    ```
+
+    <Tip>
+      The `X-Routing-Decision` header takes one of three values:
+      - `accept` — the drafter's response was served directly (low entropy, confident answer)
+      - `escalate` — entropy exceeded the threshold; the heavyweight model responded
+      - `cache_hit` — a semantically similar prompt was found in cache; no model was called
+    </Tip>
+  </Step>
+
+  <Step title="View the Grafana dashboard">
+    Open `http://localhost:3000` in your browser. Log in with `admin` / `admin`.
+
+    The pre-built dashboard shows request rates, routing decision breakdown, latency percentiles, entropy distribution, and cache hit rate — all updating in real time as you send requests.
+
+    <Note>
+      Prometheus scrapes the gateway at `http://gateway:8080/metrics` every 15 seconds. Give it a few seconds after your first request before data appears in the dashboard.
+    </Note>
+  </Step>
+</Steps>
+
+## Try a harder request
+
+Send a multi-step reasoning question to see escalation in action:
+
+```bash
+curl -si http://localhost:8080/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "auto",
+    "messages": [
+      {"role": "user", "content": "Explain the tradeoffs between B-tree and LSM-tree storage engines in the context of write-heavy workloads with infrequent reads."}
+    ]
+  }' | grep "X-Routing-Decision"
+```
+
+This type of query typically produces higher token-level entropy in the drafter, causing escalation to the heavyweight model. You should see `X-Routing-Decision: escalate`.
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Configuration" icon="sliders" href="/configuration">
+    Tune entropy threshold, speculative execution, and cache settings
+  </Card>
+  <Card title="How It Works" icon="brain" href="/concepts/entropy-routing">
+    Deep dive into the entropy routing algorithm
+  </Card>
+  <Card title="API Reference" icon="code" href="/api/chat-completions">
+    Full endpoint documentation and request schemas
+  </Card>
+  <Card title="Metrics reference" icon="chart-bar" href="/observability/metrics-reference">
+    All Prometheus metrics exposed by the gateway
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

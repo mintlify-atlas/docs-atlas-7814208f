@@ -1,0 +1,86 @@
+{
+  "projectType": "api-service",
+  "projectName": "Draft Thinker",
+  "projectDescription": "A cost-aware LLM gateway in Go that routes requests through entropy-based draft-and-verify logic, serving cheap model responses when confident and escalating to frontier models only when the drafter shows high uncertainty.",
+  "theme": "aspen",
+  "primaryColor": "#0f152a",
+  "lightColor": null,
+  "darkColor": "#0f152a",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": ["introduction", "quickstart", "configuration"]
+          },
+          {
+            "group": "How It Works",
+            "pages": [
+              "concepts/entropy-routing",
+              "concepts/speculative-execution",
+              "concepts/semantic-cache"
+            ]
+          },
+          {
+            "group": "Deployment",
+            "pages": [
+              "deployment/docker-compose",
+              "deployment/environment-variables"
+            ]
+          },
+          {
+            "group": "Observability",
+            "pages": [
+              "observability/metrics-reference",
+              "observability/grafana"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Endpoints",
+            "pages": [
+              "api/chat-completions",
+              "api/cache-eviction",
+              "api/health"
+            ]
+          },
+          {
+            "group": "Calibration",
+            "pages": [
+              "api/calibration",
+              "api/benchmarks"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Entropy-based routing using Shannon entropy over drafter token logprobabilities",
+    "Speculative execution — fires heavyweight model in parallel on early uncertainty signals",
+    "Semantic cache via Qdrant vector similarity (cosine > 0.95) with Redis TTL management",
+    "OpenAI-compatible API surface (POST /v1/chat/completions) — drop-in proxy",
+    "91.6% total cost of ownership reduction at T=2.0 calibrated threshold",
+    "Prometheus metrics and pre-built Grafana dashboard included",
+    "Single-command Docker Compose deployment (gateway + Redis + Qdrant + Grafana)",
+    "Streaming SSE support with X-Routing-Decision response headers"
+  ],
+  "publicApiSurface": [
+    "POST /v1/chat/completions",
+    "DELETE /v1/cache/{id}",
+    "GET /health",
+    "GET /metrics",
+    "X-Routing-Decision response header (accept | escalate | cache_hit)",
+    "X-Request-Duration-Ms response header",
+    "OPENAI_API_KEY environment variable",
+    "REDIS_URL environment variable",
+    "QDRANT_URL environment variable",
+    "config.yaml (server, drafter, heavyweight, entropy, speculative, cache, metrics sections)"
+  ]
+}

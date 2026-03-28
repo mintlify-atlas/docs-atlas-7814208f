@@ -1,0 +1,92 @@
+---
+title: "Health check"
+description: "GET /health — Liveness probe for the Draft Thinker gateway"
+---
+
+A lightweight liveness endpoint that confirms the gateway process is running and able to handle HTTP requests.
+
+## Endpoint
+
+```
+GET /health
+```
+
+No authentication is required.
+
+## Response
+
+Returns `200 OK` with a fixed JSON body:
+
+```json
+{"status":"ok"}
+```
+
+<ResponseField name="status" type="string" required>
+  Always `"ok"`. This value is a static string written directly by the handler — no dynamic checks are performed.
+</ResponseField>
+
+<Note>
+  This endpoint checks only that the gateway process is alive and its HTTP server is accepting connections. It does **not** verify that upstream models (drafter or heavyweight) are reachable, that Qdrant or Redis are healthy, or that any dependent service is available.
+</Note>
+
+## Use cases
+
+### Docker health check
+
+Add a `HEALTHCHECK` instruction to your `Dockerfile` or `docker-compose.yml` to let Docker restart the container if the gateway becomes unresponsive.
+
+<CodeGroup>
+
+```dockerfile Dockerfile
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget -qO- http://localhost:8080/health || exit 1
+```
+
+```yaml docker-compose.yml
+services:
+  gateway:
+    image: draft-thinker
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+```
+
+</CodeGroup>
+
+### Kubernetes liveness probe
+
+Use `/health` as a `livenessProbe` to let Kubernetes restart pods that are no longer responding.
+
+```yaml
+livenessProbe:
+  httpGet:
+    path: /health
+    port: 8080
+  initialDelaySeconds: 10
+  periodSeconds: 30
+  timeoutSeconds: 5
+  failureThreshold: 3
+```
+
+### Load balancer health check
+
+Most load balancers can poll `/health` to determine whether to include an instance in the rotation. Configure the check to expect HTTP `200` and the response body `{"status":"ok"}`.
+
+## Example
+
+<CodeGroup>
+
+```bash curl
+curl http://localhost:8080/health
+```
+
+</CodeGroup>
+
+Response:
+
+```json
+{"status":"ok"}
+```
